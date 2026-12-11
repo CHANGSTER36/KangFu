@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>標籤列印測試</title>
+<meta name="robots" content="noindex, nofollow">
+<style id="page-style">@page{size:90.3mm 29mm;margin:0}</style>
+<style>
+:root{--ink:#133b26}
+body{margin:0;font-family:-apple-system,"PingFang TC",sans-serif;background:#f4f2ec;color:#1c1c1c}
+.wrap{max-width:560px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font-size:20px;margin:0;color:var(--ink)}
+.hint{font-size:14px;line-height:1.6;color:#555}
+.stage{background:#fff;border-radius:12px;padding:14px;overflow:hidden}
+.stage .scale{transform-origin:0 0}
+button{font:inherit;font-size:16px;padding:12px 14px;border-radius:10px;border:0;background:var(--ink);color:#fff;cursor:pointer;text-align:left}
+button.ghost{background:#e2e0d8;color:#1c1c1c}
+.row{display:grid;gap:8px}
+#msg{font-size:14px;color:#a33;min-height:1em}
+#img-preview{max-width:100%;border:1px dashed #999;display:none}
+
+/* ---------- 標籤本體：90.3 × 29 mm ---------- */
+.label{box-sizing:border-box;width:90.3mm;height:29mm;padding:2mm;background:#fff;color:#000;
+  display:grid;grid-template-columns:23mm 1fr;column-gap:2.5mm;align-items:center;overflow:hidden;
+  border:1px dashed #999;font-family:-apple-system,"Helvetica Neue","PingFang TC",sans-serif}
+.label img{width:23mm;height:23mm;object-fit:contain;display:block}
+.label .txt{display:grid;gap:1.6mm;min-width:0}
+.label .l1{display:flex;justify-content:space-between;align-items:baseline;gap:2mm}
+.label .pt{font-size:11pt;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.label .dt{font-size:9pt;font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
+.label .l2,.label .l3{font-size:10pt;white-space:nowrap}
+.label b{font-family:ui-monospace,Menlo,monospace;font-weight:600}
+
+/* 直式版：紙張當 29 × 90.3，標籤轉 90° */
+body.portrait .label.print-copy{transform:rotate(90deg) translateY(-29mm);transform-origin:0 0}
+
+@media print{
+  html,body{margin:0;padding:0;background:#fff}
+  .wrap{display:none}
+  #print-area{display:block}
+  .label.print-copy{border:0;height:28.8mm}
+}
+#print-area{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>QL-810W 標籤列印測試</h1>
+  <div class="hint">紙捲 DK-1201（29 × 90.3 mm）。三顆按鈕各印一張，記下：①有沒有頁首頁尾（網址、日期、頁碼）②方向對不對 ③字或 logo 有沒有被切掉 ④一共出幾張。</div>
+
+  <div class="stage"><div class="scale" id="scale"></div></div>
+
+  <div class="row">
+    <button type="button" id="b-css">① CSS 列印（橫式 90.3 × 29）</button>
+    <button type="button" id="b-css-p" class="ghost">② CSS 列印（直式版，①方向錯才試）</button>
+    <button type="button" id="b-img">③ 存成圖片列印（分享 → 列印）</button>
+  </div>
+  <div id="msg"></div>
+  <img id="img-preview" alt="標籤圖片預覽">
+  <div class="hint">③ 在 iPhone 會叫出分享選單，選「列印」，印表機選 QL-810W。電腦上會直接開圖片，用瀏覽器列印即可。</div>
+</div>
+
+<div id="print-area"></div>
+
+<script>
+const DATA = { patient: "Test Patient", date: new Date().toLocaleDateString("en-CA"), perDose: 4.5, times: 3, days: 7 };
+const $ = s => document.querySelector(s);
+let logoURL = "", logoImg = null, pngFile = null;
+
+function labelHTML(cls) {
+  return `<div class="label ${cls}"><img src="${logoURL}" alt="">
+    <div class="txt">
+      <div class="l1"><span class="pt">${DATA.patient}</span><span class="dt">${DATA.date}</span></div>
+      <div class="l2">Take <b>${DATA.perDose}</b> g per dose</div>
+      <div class="l3"><b>${DATA.times}</b> times daily · <b>${DATA.days}</b> days</div>
+    </div></div>`;
+}
+
+/* logo：icon-512.png → 裁掉留白 → 純黑／透明（標籤機只印黑） */
+function loadLogo() {
+  return new Promise((ok, bad) => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+      const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+      let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+      for (let i = 0; i < p.length; i += 4) {
+        const lum = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+        const on = p[i + 3] > 128 && lum < 160;
+        p[i] = p[i + 1] = p[i + 2] = 0; p[i + 3] = on ? 255 : 0;
+        if (on) { const k = i / 4, px = k % c.width, py = (k / c.width) | 0;
+          if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
+      }
+      x.putImageData(d, 0, 0);
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, s = Math.max(w, h);
+      const o = document.createElement("canvas"); o.width = o.height = s;
+      o.getContext("2d").drawImage(c, x0, y0, w, h, (s - w) / 2, (s - h) / 2, w, h);
+      logoURL = o.toDataURL("image/png");
+      logoImg = new Image(); logoImg.onload = ok; logoImg.src = logoURL;
+    };
+    im.onerror = () => bad(new Error("logo 載入失敗"));
+    im.src = "icon-512.png";
+  });
+}
+
+/* 300 dpi PNG：90.3 × 29 mm = 1067 × 343 px */
+function drawPNG() {
+  const MM = 300 / 25.4, PT = 300 / 72;
+  const W = Math.round(90.3 * MM), H = Math.round(29 * MM);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
+  const pad = 2 * MM, logo = 23 * MM;
+  x.drawImage(logoImg, pad, (H - logo) / 2, logo, logo);
+  const tx = pad + logo + 2.5 * MM, right = W - pad;
+  const sans = '-apple-system, "Helvetica Neue", "PingFang TC", sans-serif', mono = 'ui-monospace, Menlo, monospace';
+  x.fillStyle = "#000"; x.textBaseline = "middle";
+  x.font = `700 ${11 * PT}px ${sans}`; x.textAlign = "left"; x.fillText(DATA.patient, tx, H * 0.27);
+  x.font = `${9 * PT}px ${mono}`; x.textAlign = "right"; x.fillText(DATA.date, right, H * 0.27);
+  x.textAlign = "left"; x.font = `${10 * PT}px ${sans}`;
+  x.fillText(`Take ${DATA.perDose} g per dose`, tx, H * 0.53);
+  x.fillText(`${DATA.times} times daily · ${DATA.days} days`, tx, H * 0.78);
+  return new Promise(ok => c.toBlob(b => ok(b), "image/png"));
+}
+
+function doPrint(portrait) {
+  $("#page-style").textContent = portrait ? "@page{size:29mm 90.3mm;margin:0}" : "@page{size:90.3mm 29mm;margin:0}";
+  document.body.classList.toggle("portrait", portrait);
+  window.print();
+}
+
+async function shareImg() {
+  if (!pngFile) { $("#msg").textContent = "圖片還沒準備好，請再按一次。"; return; }
+  if (navigator.canShare && navigator.canShare({ files: [pngFile] })) {
+    try { await navigator.share({ files: [pngFile], title: "康富標籤" }); }
+    catch (e) { if (e.name !== "AbortError") $("#msg").textContent = "分享失敗：" + e.message; }
+  } else {
+    const url = URL.createObjectURL(pngFile);
+    $("#img-preview").src = url; $("#img-preview").style.display = "block";
+    window.open(url, "_blank");
+  }
+}
+
+function fitPreview() {
+  const box = $(".stage").clientWidth - 28, w = 90.3 * 96 / 25.4;
+  const s = Math.min(1.6, box / w);
+  $("#scale").style.transform = `scale(${s})`;
+  $("#scale").parentElement.style.height = (29 * 96 / 25.4 * s) + "px";
+}
+
+(async () => {
+  try {
+    await loadLogo();
+    $("#scale").innerHTML = labelHTML("");
+    $("#print-area").innerHTML = labelHTML("print-copy");
+    fitPreview(); addEventListener("resize", fitPreview);
+    const blob = await drawPNG();
+    pngFile = new File([blob], "kangfu-label.png", { type: "image/png" });
+  } catch (e) { $("#msg").textContent = e.message; }
+})();
+$("#b-css").onclick = () => doPrint(false);
+$("#b-css-p").onclick = () => doPrint(true);
+$("#b-img").onclick = shareImg;
+</script>
+</body>
+</html>
