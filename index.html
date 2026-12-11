@@ -173,21 +173,13 @@ input.sz{width:56px;font:inherit;font-family:var(--num);font-size:14px;border:1p
 .busy{opacity:.6;pointer-events:none}
 .expok{display:flex;gap:10px;align-items:flex-start;background:var(--bad-soft);color:var(--bad);border-radius:12px;padding:10px 12px;font-size:14px;cursor:pointer}
 .expok input{width:20px;height:20px;margin-top:1px;accent-color:var(--bad)}
-#print-label{display:none}
+.label-img{display:block;width:100%;max-width:400px;aspect-ratio:1067/343;border:1.5px dashed var(--muted);border-radius:8px;background:#fff}
 @media (min-width:900px){
   .wrap{max-width:1060px}
   .split{grid-template-columns:minmax(0,1fr) 300px;align-items:start}
   .side{display:grid;gap:8px;position:sticky;top:12px;max-height:calc(100vh - 120px);overflow:auto}
   #list{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rx{max-width:none}
-}
-@media print{
-  body *{visibility:hidden}
-  #print-label,#print-label *{visibility:visible}
-  #print-label{display:block;position:absolute;left:0;top:0;width:90mm;padding:4mm;font-family:var(--body);color:#000;background:#fff}
-  #print-label h3{margin:0 0 2mm;font-size:14pt}
-  #print-label .lab-grid{font-size:12pt}
-  #print-label .lab-grid span{color:#000}
 }
 
 .banner.info{background:var(--accent-soft)}
@@ -373,7 +365,6 @@ input.sz{width:56px;font:inherit;font-family:var(--num);font-size:14px;border:1p
   </section>
 </div>
 
-<div id="print-label" aria-hidden="true"></div>
 <datalist id="herb-list"></datalist>
 <datalist id="pt-list"></datalist>
 
@@ -686,13 +677,9 @@ async function submitRx() {
     const j = await api("dispense", pendingRx);
     const perDose = r1(j.perDay / (j.times || +$("#rx-times").value || 1));
     const times = j.times || +$("#rx-times").value || 1;
-    const label = `<h3>康富中醫 · ${esc(j.patient)}</h3><div class="lab-grid">
-      <span>日期</span><b class="mono">${j.date}</b><span>每次</span><b class="mono">${perDose} g</b>
-      <span>每天</span><b class="mono">${times} 次</b><span>共</span><b class="mono">${j.days} 天</b></div>`;
-    $("#print-label").innerHTML = label;
-    c.innerHTML = `<div class="verdict ok">已配藥並扣庫存：${esc(j.id)}</div><div class="label">${label}</div>
-      <div class="row"><button type="button" class="primary" id="rx-print">列印標籤</button><button type="button" class="ghost sm" id="rx-new">配下一張</button></div>`;
-    $("#rx-print").onclick = () => window.print();
+    c.innerHTML = `<div class="verdict ok">已配藥並扣庫存：${esc(j.id)}</div><img class="label-img" id="rx-lab" alt="標籤預覽">
+      <div class="row"><button type="button" class="primary" id="rx-print" disabled>標籤準備中…</button><button type="button" class="ghost sm" id="rx-new">配下一張</button></div>`;
+    readyLabel({ patient: j.patient, date: j.date, perDose, times, days: j.days }, $("#rx-print"), $("#rx-lab"));
     $("#rx-new").onclick = () => { rx = []; $("#rx-text").value = ""; $("#rx-pt").value = ""; hideRxConfirm(); buildTable(); };
     logLoaded = false; await boot(); showTab("rx");
   } catch (e) {
@@ -827,6 +814,84 @@ $("#in-go").addEventListener("click", () => {
   };
 });
 
+/* ---------- 標籤（Brother QL-810W，DK-1201 29 × 90.3 mm） ----------
+   iPhone／iPad 的 Safari 列印網頁一定會加頁首頁尾，所以標籤畫成 300 dpi 圖片：
+   手機平板用分享選單 → 列印；電腦開一個只有這張圖的視窗再列印。 */
+const LAB = { MM: 300 / 25.4, PT: 300 / 72 };
+let labLogo = null;
+function loadLabLogo() {
+  if (labLogo) return labLogo;
+  labLogo = new Promise((ok, bad) => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+      const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+      let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+      for (let i = 0; i < p.length; i += 4) {   // 標籤機只印黑：深色變純黑，其餘透明，順便找出 logo 範圍
+        const on = p[i + 3] > 128 && 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2] < 160;
+        p[i] = p[i + 1] = p[i + 2] = 0; p[i + 3] = on ? 255 : 0;
+        if (on) { const k = i / 4, px = k % c.width, py = (k / c.width) | 0;
+          if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
+      }
+      x.putImageData(d, 0, 0);
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, s = Math.max(w, h);
+      const o = document.createElement("canvas"); o.width = o.height = s;
+      o.getContext("2d").drawImage(c, x0, y0, w, h, (s - w) / 2, (s - h) / 2, w, h);
+      ok(o);
+    };
+    im.onerror = () => { labLogo = null; bad(new Error("logo 載入失敗")); };
+    im.src = "icon-512.png";
+  });
+  return labLogo;
+}
+async function makeLabel(d) {
+  const { MM, PT } = LAB, logo = await loadLabLogo();
+  const W = Math.round(90.3 * MM), H = Math.round(29 * MM), pad = 2 * MM, L = 23 * MM;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
+  x.drawImage(logo, pad, (H - L) / 2, L, L);
+  const tx = pad + L + 2.5 * MM, right = W - pad;
+  const sans = '-apple-system, "Helvetica Neue", "PingFang TC", sans-serif', mono = 'ui-monospace, Menlo, monospace';
+  x.fillStyle = "#000"; x.textBaseline = "middle";
+  x.font = `${9 * PT}px ${mono}`; x.textAlign = "right"; x.fillText(d.date, right, H * 0.27);
+  const room = right - x.measureText(d.date).width - 2 * MM - tx;
+  let size = 11, name = String(d.patient || "");    // 名字太長就縮小，縮到 7pt 還放不下才截斷
+  x.textAlign = "left";
+  for (; size > 7; size -= 0.5) { x.font = `700 ${size * PT}px ${sans}`; if (x.measureText(name).width <= room) break; }
+  x.font = `700 ${size * PT}px ${sans}`;
+  if (x.measureText(name).width > room) {
+    while (name.length > 1 && x.measureText(name + "…").width > room) name = name.slice(0, -1);
+    name += "…";
+  }
+  x.fillText(name, tx, H * 0.27);
+  x.font = `${10 * PT}px ${sans}`;
+  x.fillText(`Take ${d.perDose} g per dose`, tx, H * 0.53);
+  x.fillText(`${d.times} times daily · ${d.days} days`, tx, H * 0.78);
+  const url = c.toDataURL("image/png");
+  const blob = await new Promise(ok => c.toBlob(ok, "image/png"));
+  return { url, file: new File([blob], "kangfu-label.png", { type: "image/png" }) };
+}
+const labTouch = /iPhone|iPad|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+function printLabel(lab) {
+  if (labTouch && navigator.canShare && navigator.canShare({ files: [lab.file] })) {
+    navigator.share({ files: [lab.file], title: "Kang Fu label" }).catch(e => { if (e.name !== "AbortError") alert("分享失敗：" + e.message); });
+    return;
+  }
+  const w = window.open("", "_blank");
+  if (!w) { alert("瀏覽器擋了彈出視窗，請允許後再按一次。"); return; }
+  w.document.write(`<!doctype html><title>Kang Fu label</title><style>@page{size:90.3mm 29mm;margin:0}html,body{margin:0}img{display:block;width:90.3mm;height:28.8mm}</style><img src="${lab.url}" onload="setTimeout(()=>print(),200)">`);
+  w.document.close();
+}
+/* 先把圖畫好再讓按鈕可按：iOS 要求分享必須直接發生在點擊當下，不能先等畫圖。 */
+function readyLabel(d, btn, img) {
+  makeLabel(d).then(lab => {
+    if (img) img.src = lab.url;
+    btn.disabled = false; btn.textContent = "列印標籤"; btn.onclick = () => printLabel(lab);
+  }).catch(e => { btn.textContent = "標籤產生失敗：" + e.message; });
+}
+
 /* ---------- 紀錄 ---------- */
 let logLoaded = false, logData = [], logOpen = null, voidAsk = null, logTimer = null;
 async function loadLog() {
@@ -850,11 +915,20 @@ function renderLog() {
       ${open ? `<div class="lg-body">${block("方劑", grp("方劑"))}${block("單味", grp("單味"))}${block("其他", other)}
         ${h.note ? `<div class="hint">${esc(h.note)}</div>` : ""}
         <div class="lg-act"><button type="button" class="primary" data-reuse="${esc(h.id)}">照這張再配</button>
+        ${!voided && logLabel(h) ? `<button type="button" class="ghost" id="lg-print" disabled>標籤準備中…</button>` : ""}
         ${voided ? "" : (voidAsk === h.id
           ? `<div class="void-ask">確定作廢？會把 ${fmt(h.total)} g 加回庫存，原始紀錄保留。<input id="void-why" class="num-in" placeholder="原因（選填）"><div class="row"><button type="button" class="danger" data-void-yes="${esc(h.id)}">確定作廢</button><button type="button" class="ghost sm" data-void-no>取消</button></div></div>`
           : `<button type="button" class="ghost" data-void="${esc(h.id)}">作廢這張</button>`)}
         </div></div>` : ""}</li>`;
   }).join("") || `<div class="empty">找不到配藥紀錄。</div>`;
+  const h = logData.find(x => x.id === logOpen), b = $("#lg-print");
+  if (h && b) readyLabel(logLabel(h), b);
+}
+/* 補印只用紀錄裡的數字重畫標籤，不呼叫後端、不扣庫存。舊資料沒記天數或次數就不給補印。 */
+function logLabel(h) {
+  if (!h.days || !h.times) return null;
+  const daily = h.daily ?? h.total / h.days;
+  return { patient: h.patient, date: h.date, perDose: r1(daily / h.times), times: h.times, days: h.days };
 }
 $("#log-list").addEventListener("click", async e => {
   const t = e.target;
